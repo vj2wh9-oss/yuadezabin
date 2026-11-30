@@ -180,6 +180,21 @@
     });
   }
 
+  /**
+   * その一品の呼び名。同じ役どころが2つ以上並んでいれば番号を振る
+   * （副菜1・副菜2…）。1つだけなら、ただの「副菜」。
+   * @param {object} meal その食事
+   * @param {object} d その一品
+   */
+  function roleLabel(meal, d) {
+    var role = (d && d.role) || '';
+    if (!role) return '';
+    var same = ((meal && meal.dishes) || []).filter(function (x) { return x.role === role; });
+    if (same.length < 2) return role;
+    var i = same.indexOf(d);
+    return role + (i < 0 ? '' : String(i + 1));
+  }
+
   /* 作りたいもの。料理の名前そのもの。[{name, role}] にそろえる */
   var WANT_ROLES = ['主菜', '副菜'];
 
@@ -365,6 +380,18 @@
    * @param {object} o {menu 献立, slot, dish 出し直す一品, genre, budget, date}
    * @returns {Promise<object>} {dish, shopping, note, match}
    */
+  /* その一品に使ってもらう食材。手で入れた材料が先、献立ぜんぶのぶんは後ろ */
+  function dishUse(d, use) {
+    var out = [];
+    var add = function (n) {
+      n = String(n == null ? '' : n).trim();
+      if (n && out.indexOf(n) < 0) out.push(n);
+    };
+    ((d && d.items) || []).forEach(function (it) { add(it && it.name); });
+    (use || []).forEach(add);
+    return out;
+  }
+
   function suggestDish(o) {
     o = o || {};
     if (!ready()) {
@@ -373,7 +400,7 @@
     var m = o.menu || {};
     var d = o.dish || {};
     if (!d.role) {
-      return Promise.reject(new Error('この一品は主菜・副菜のどちらか分からないので、出し直せません'));
+      return Promise.reject(new Error('この一品は役どころが決まっていないので、考えてもらえません'));
     }
     var budget = Math.max(0, Math.round(U.num(o.budget || m.budget, 0)));
     if (!budget) return Promise.reject(new Error('予算が決まっていません'));
@@ -381,7 +408,9 @@
     // 同じ食事のうち、そのまま残す一品。食材や味が重ならないようにしてもらう
     var meal = (m.meals || []).filter(function (x) { return x.slot === o.slot; })[0]
       || { dishes: [] };
-    var others = (meal.dishes || []).filter(function (x) { return x !== d; });
+    /* 名前の無い一品（まだ考えていない枠）は、残る一品には数えない。
+       「そのまま残します」と伝えても向こうには分からないため */
+    var others = (meal.dishes || []).filter(function (x) { return x !== d && x.name; });
     var keep = others.map(function (x) { return { role: x.role, name: x.name }; });
     /* 残る一品で使っている食材。こちらでは使わせない。
        主菜で鶏もも肉を使っているのに副菜でも鶏もも肉、では
@@ -415,7 +444,12 @@
         genre: GENRE_LABEL[o.genre] ? o.genre : '',
         // いま出ている一品と、最近の献立は避ける
         avoid: [d.name].concat(S.recentMenuNames(30, 40)).slice(0, 30),
-        use: (o.use || []).slice(0, 8),
+        /* 使いたい食材。献立ぜんぶに言ってあるぶんと、
+           その一品に手で入れてある材料を合わせて渡す
+           （一品に材料を入れてあれば、それを使った料理になる） */
+        use: dishUse(d, o.use).slice(0, 10),
+        // その一品だけの予算。0 なら決めていない（献立ぜんぶの予算で考える）
+        dishBudget: Math.max(0, Math.round(U.num(d.budget, 0))),
         want: wantOf(o.want),
         disliked: S.dislikedDishes(20),
         notes: S.dishHints(24),
@@ -582,6 +616,7 @@
     SLOTS: SLOTS, SLOT_LABEL: SLOT_LABEL,
     GENRES: GENRES, GENRE_LABEL: GENRE_LABEL,
     ready: ready, suggest: suggest, suggestDish: suggestDish, send: send, namesOf: namesOf,
+    roleLabel: roleLabel, dishUse: dishUse,
     slotsLabel: slotsLabel, slotsJa: slotsJa, useKnownPrice: useKnownPrice,
     season: season,
     extras: extras, seasoningState: seasoningState, matcher: matcher, pantryMap: pantryMap,

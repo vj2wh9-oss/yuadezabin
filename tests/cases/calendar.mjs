@@ -64,9 +64,18 @@ export default {
          決めていない日は「休日」。今日の帯の中にも入る */
       await page.evaluate(() => {
         const S = window.DL.store, U = window.DL.util, T = U.today();
-        S.setDuty(U.addDays(T, 1), 'office');
-        S.setDuty(U.addDays(T, 2), 'remote');
-        S.setDuty(U.addDays(T, 3), 'stay');
+        /* 働きかたを置くのは、いま開いている月のうちの3日。
+           「今日から+1,+2,+3」にすると、月末に走らせたとき来月へ落ちて
+           マスに出ず、「決めた日」が1つも無くなってしまう */
+        const p = T.split('-');
+        const endDay = new Date(+p[0], +p[1], 0).getDate();
+        const day = (n) => p[0] + '-' + p[1] + '-'
+          + String(Math.min(endDay, Math.max(1, n))).padStart(2, '0');
+        // 月末に近ければ手前へ寄せる（3日ぶんが別の日になるように）
+        const base = +p[2] + 3 <= endDay ? +p[2] : Math.max(1, endDay - 3);
+        S.setDuty(day(base + 1), 'office');
+        S.setDuty(day(base + 2), 'remote');
+        S.setDuty(day(base + 3), 'stay');
       });
       await open(page, base, '#/calendar');
       await page.waitForSelector('.cal-grid');
@@ -76,10 +85,16 @@ export default {
           const n = c.querySelector('.cal-n'), d = c.querySelector('.cal-duty');
           if (n && d) out[c.getAttribute('href')] = d.textContent;
         });
-        const T = window.DL.util.today(), A = window.DL.util.addDays;
+        // 上で置いたのと同じ日を引く（月のうちに寄せてある）
+        const T = window.DL.util.today();
+        const p = T.split('-');
+        const endDay = new Date(+p[0], +p[1], 0).getDate();
+        const day = (n) => p[0] + '-' + p[1] + '-'
+          + String(Math.min(endDay, Math.max(1, n))).padStart(2, '0');
+        const base = +p[2] + 3 <= endDay ? +p[2] : Math.max(1, endDay - 3);
         return {
-          出社: out['#/day/' + A(T, 1)], リモート: out['#/day/' + A(T, 2)],
-          宿直: out['#/day/' + A(T, 3)], 指定なし: out['#/day/' + A(T, 4)],
+          出社: out['#/day/' + day(base + 1)], リモート: out['#/day/' + day(base + 2)],
+          宿直: out['#/day/' + day(base + 3)], 指定なし: out['#/day/' + day(base - 1)],
           数: Object.keys(out).length,
           マスの数: document.querySelectorAll('.cal-cell').length
         };

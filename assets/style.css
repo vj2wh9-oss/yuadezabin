@@ -904,6 +904,12 @@ a.alert-main { text-decoration: none; }
 }
 .ev-repeat { display: flex; flex-direction: column; gap: 8px; }
 
+/* 一品ずつ足せるようにしたので、まだ名前の決まっていない枠も並ぶ。
+   中身が入るまでは、点線の枠で「これから」と分かるようにする */
+.mn-dish.empty { border-top-style: dashed; }
+.mn-dish-add { padding: 4px 0 2px; }
+.mn-adddish { border-style: dashed; }
+
 /* 券にかかったお金。1件ずつ並べて、下に合計と差し引き */
 .tk-cost-row { width: 100%; text-align: left; }
 .tk-cost-foot {

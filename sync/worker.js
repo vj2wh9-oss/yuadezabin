@@ -985,6 +985,12 @@ function dishPrompt(o) {
     lines.push('副菜なので、もやし・豆腐・卵・きのこ・旬の野菜など、安く作れる軽い一品で構いません。');
   }
   lines.push('買い物の合計は、献立ぜんぶで ' + o.budget + ' 円まで。これを超えないでください。');
+  /* その一品だけの予算を決められている。献立ぜんぶの枠より内側の縛り。
+     「副菜は300円まで」のように使う */
+  if (o.dishBudget > 0) {
+    lines.push('そのうえで、この一品に新しく買うものは ' + o.dishBudget
+      + ' 円までにしてください。家にあるもので足りるぶんは、ここに数えません。');
+  }
   if (o.shopping && o.shopping.length) {
     lines.push('いまの買い物リストはこれです：'
       + o.shopping.map((x) => x.name + (x.qty ? '（' + x.qty + '）' : '') + ' ' + x.price + '円').join('、'));
@@ -1149,6 +1155,8 @@ async function menuDish(request, env, cors) {
     role,
     // いま出ているその一品。これとは別のものにしてもらう
     old: String(body.old || '').slice(0, 60),
+    // その一品だけの予算（0 なら決めていない）
+    dishBudget: Math.max(0, Math.round(Number(body && body.dishBudget) || 0)),
     // 同じ食事で、そのまま残す一品
     keep: (Array.isArray(body.keep) ? body.keep : []).slice(0, 8)
       .map((x) => ({

@@ -2694,12 +2694,19 @@
   /* 一品ぶん。前は品名の文字列だけだったので、その形でも受ける */
   function normalizeDish(d) {
     if (typeof d !== 'object' || !d) {
-      return { role: '', name: String(d == null ? '' : d).trim().slice(0, 60),
-        items: [], seasonings: [], steps: [] };
+      return { id: U.uid(), role: '', name: String(d == null ? '' : d).trim().slice(0, 60),
+        budget: 0, items: [], seasonings: [], steps: [] };
     }
     return {
+      /* 一品ごとの見分け。同じ役どころを何品でも並べられるようにしたので
+         （副菜1・副菜2…）、名前だけでは指せない。
+         名前の無い一品（これから考えてもらうぶん）もあるため */
+      id: d.id || U.uid(),
       role: DISH_ROLES.indexOf(d.role) >= 0 ? d.role : '',
       name: String(d.name || '').trim().slice(0, 60),
+      /* この一品だけの予算。0 なら決めていない（献立ぜんぶの予算で考える）。
+         「副菜は300円まで」のように、一品ずつ決められるようにしてある */
+      budget: Math.max(0, Math.round(U.num(d.budget, 0))),
       /* この一品に使う食材。買い物（shopping）のどれを使うかを結び付ける。
          品名は shopping と同じ字で入ってくる。
          昔の献立には入っていないので、空のこともある */
@@ -2738,9 +2745,11 @@
       return {
         slot: MENU_SLOTS.indexOf(x.slot) >= 0 ? x.slot : 'dinner',
         name: String(x.name || '').trim().slice(0, 60),
+        /* 名前の無い一品も残す。「副菜2」の枠だけ先に足して、
+           あとから考えてもらう、という使いかたをするため */
         dishes: (Array.isArray(x.dishes) ? x.dishes : []).slice(0, 8)
           .map(normalizeDish)
-          .filter(function (d) { return d.name; }),
+          .filter(function (d) { return d.name || d.role; }),
         // 前の形（献立ぜんぶで1つの手順）。いまは一品ごとに持つ
         steps: (Array.isArray(x.steps) ? x.steps : []).slice(0, 10)
           .map(function (s) { return String(s || '').trim().slice(0, 200); })

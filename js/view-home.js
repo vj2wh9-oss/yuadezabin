@@ -593,17 +593,23 @@
      ボタンの中にボタンは置けないので、案件のノルマと同じ組み立てにする */
   function planRow(o) {
     var ev = o.ev, E = DL.events;
-    return el('div', { class: 'row home-plan' }, [
+    /* ROOM RESERVE から取り込んだぶんは、毎日いくつも並ぶ。
+       「日常」の札は見れば分かるし、備考（在宅の可否）も短い。
+       名前と、時間＋備考の2行に詰めて、場所を取らないようにする */
+    var room = ev.title === DL.roomreserve.TITLE;
+    return el('div', { class: 'row home-plan' + (room ? ' room' : '') }, [
       el('div', { class: 'row-bar', style: { background: ev.color } }),
       el('div', { class: 'row-main', onclick: function () { DL.views.events.form(ev, { occurrence: o }); } }, [
         el('div', { class: 'row-title', text: ev.title }),
         el('div', { class: 'row-sub' }, [
-          ui.chip('日常', 'ghosty'),
+          room ? null : ui.chip('日常', 'ghosty'),
           ev.important ? ui.iconChip('alert', '重要', 'warn') : null,
           ui.chip(E.whenText(o), 'soft'),
+          // ROOM RESERVE のぶんは、備考もこの行に入れて2行に収める
+          (room && ev.memo) ? el('span', { class: 'muted small', text: ev.memo }) : null,
           ev.repeat ? ui.iconChip('refresh', E.repeatLabel(ev.repeat), 'ghosty') : null
         ]),
-        ev.memo ? el('p', { class: 'muted small ev-memo', text: ev.memo }) : null
+        (ev.memo && !room) ? el('p', { class: 'muted small ev-memo', text: ev.memo }) : null
       ]),
       el('button', {
         class: 'checkbtn', 'aria-label': 'やった（今日やることから消す）',
@@ -2482,14 +2488,31 @@
    *   渡すと「この一品だけ出し直す」が出る
    */
   function dishBox(d, date, find, ctx) {
-    var box = el('div', { class: 'mn-dish' });
+    var box = el('div', { class: 'mn-dish' + (d.name ? '' : ' empty') });
+    // 同じ役どころが2つ以上並べば、副菜1・副菜2…と番号が付く
+    var label = DL.menu.roleLabel(ctx && ctx.meal, d) || d.role;
     box.appendChild(el('div', { class: 'mn-dish-h' }, [
-      d.role ? ui.chip(d.role, 'soft') : null,
-      el('b', { text: d.name }),
+      label ? ui.chip(label, 'soft') : null,
+      d.name
+        ? el('b', { text: d.name })
+        : el('span', { class: 'muted small', text: 'まだ決まっていません' }),
+      // その一品だけの予算を決めてあれば、そう出す
+      d.budget ? ui.chip(DL.docs.yen(d.budget) + 'まで', 'ghosty') : null,
       /* 作ったら、そのまま冷蔵庫へ。下書きのうちは出さない（まだ作っていない） */
-      (ctx && ctx.draft) ? null : toFridgeBtn(d, date),
-      redoBtn(d, date, ctx)
+      (ctx && ctx.draft) || !d.name ? null : toFridgeBtn(d, date),
+      redoBtn(d, date, ctx),
+      dishEditBtn(d, date, ctx)
     ]));
+    // 手で入れた材料は、名前が決まる前から出しておく（何で作るかは決めてある）
+    if (!d.name && (d.items || []).length) {
+      box.appendChild(el('div', { class: 'mn-seas' }, [
+        el('span', { class: 'mn-seas-l', text: '材料' }),
+        el('span', { class: 'mn-seas-v',
+          text: d.items.map(function (x) {
+            return x.name + (x.qty ? ' ' + x.qty : '');
+          }).join('・') })
+      ]));
+    }
     if ((d.seasonings || []).length) {
       // 家に無いもの・期限の切れたものは、その場で分かるようにする
       var vals = el('span', { class: 'mn-seas-v' });
@@ -2546,23 +2569,37 @@
      主菜はそのままで副菜だけ、とやり直せるようにする。
      買い物と合計は、返ってきたぶんで組み直す。 */
 
-  var mRedo = '';            // いま出し直している一品（食事:品名）
+  var mRedo = '';            // いま考えてもらっている一品（食事:一品のid）
 
-  function redoKey(meal, d) { return (meal && meal.slot) + ':' + (d && d.name); }
+  /* 一品の見分けは id で。名前では、まだ決まっていない枠を指せない */
+  function redoKey(meal, d) { return (meal && meal.slot) + ':' + (d && d.id); }
 
-  /* その一品を出し直すボタン。役どころが分からない一品には出さない */
+  /* その一品を考えてもらうボタン。役どころが分からない一品には出さない。
+     まだ名前の無い枠では「考えてもらう」、決まっているものは「出し直す」 */
   function redoBtn(d, date, ctx) {
     if (!ctx || !d.role || !DL.menu.ready()) return null;
     var busy = mRedo === redoKey(ctx.meal, d);
+    var label = DL.menu.roleLabel(ctx.meal, d) || d.role;
+    var word = d.name ? label + 'を出し直す' : label + 'を考えてもらう';
     return el('button', {
       type: 'button', class: 'mn-redo' + (busy ? ' busy' : ''),
       disabled: mRedo ? 'disabled' : null,
-      'aria-label': d.role + 'を出し直す',
+      'aria-label': word,
       onclick: function () { redoDish(d, date, ctx); }
     }, [
       ui.icon('refresh', 13),
-      el('span', { text: busy ? '考え中…' : d.role + 'を出し直す' })
+      el('span', { text: busy ? '考え中…' : word })
     ]);
+  }
+
+  /* その一品の材料と予算を決めるボタン */
+  function dishEditBtn(d, date, ctx) {
+    if (!ctx) return null;
+    return el('button', {
+      type: 'button', class: 'mn-redo',
+      'aria-label': '材料と予算を決める',
+      onclick: function () { dishSheet(d, date, ctx); }
+    }, [ui.icon('edit', 13), el('span', { text: '材料と予算' })]);
   }
 
   function redoDish(d, date, ctx) {
@@ -2591,17 +2628,178 @@
     });
   }
 
+  /* ---------------- 一品ごとの材料と予算 ----------------
+
+     「副菜は300円まで」「この一品はもやしで」と、一品ずつ決められるようにする。
+     決めた材料は、考えてもらうときに「必ず使う食材」として渡る。 */
+
+  function dishSheet(d, date, ctx) {
+    var label = DL.menu.roleLabel(ctx.meal, d) || d.role || '一品';
+    var nameIn = ui.input({ value: d.name || '', maxlength: 60,
+      placeholder: '例）もやしのナムル（空にすると、考えてもらえます）' });
+    var budgetIn = ui.input({ type: 'number', inputmode: 'numeric', min: 0,
+      value: d.budget || '', placeholder: '決めないなら空' });
+    var items = (d.items || []).map(function (x) {
+      return { name: x.name, qty: x.qty || '' };
+    });
+    var list = el('div', { class: 'tpl-edit' });
+    var close;
+
+    function draw() {
+      U.clear(list);
+      items.forEach(function (it, i) {
+        var nm = ui.input({ value: it.name, maxlength: 60, placeholder: '例）もやし' });
+        var qt = ui.input({ value: it.qty, maxlength: 24, placeholder: '例）1袋' });
+        nm.addEventListener('input', function () { it.name = nm.value; });
+        qt.addEventListener('input', function () { it.qty = qt.value; });
+        list.appendChild(el('div', { class: 'tpl-row' }, [
+          nm,
+          el('div', { class: 'grid2' }, [
+            qt,
+            el('div', { class: 'row-end' }, [
+              el('button', { class: 'iconbtn small danger', 'aria-label': 'この材料を外す',
+                onclick: function () { items.splice(i, 1); draw(); } }, ui.icon('close', 16))
+            ])
+          ])
+        ]));
+      });
+      list.appendChild(ui.btn('材料を足す', 'ghost full', function () {
+        items.push({ name: '', qty: '' });
+        draw();
+      }, 'plus'));
+      /* 冷蔵庫に入っていて、早く食べたいものを押すだけで足せる */
+      var soon = DL.fridge.useSoon(date, 8).filter(function (name) {
+        return !items.some(function (it) { return it.name === name; });
+      });
+      if (soon.length) {
+        list.appendChild(el('div', { class: 'field' }, [
+          el('span', { class: 'field-label', text: '冷蔵庫から' }),
+          el('div', { class: 'presets' }, soon.map(function (name) {
+            return el('button', {
+              type: 'button', class: 'preset', text: name,
+              onclick: function () { items.push({ name: name, qty: '' }); draw(); }
+            });
+          }))
+        ]));
+      }
+    }
+    draw();
+
+    var body = el('div', { class: 'form' }, [
+      ui.field('料理の名前', nameIn,
+        '空にして「考えてもらう」を押すと、下の材料と予算で考えてくれます'),
+      ui.field('この一品の予算（円）', budgetIn,
+        '決めると、この一品に新しく買うぶんをこの額までにしてもらいます'),
+      ui.block('材料', list)
+    ]);
+
+    var actions = [ui.btn('キャンセル', 'ghost', function () { close(); })];
+    actions.push(ui.btn('この一品を外す', 'ghost danger', function () {
+      ui.confirm(label + 'を献立から外します。', { danger: true, okText: '外す' })
+        .then(function (ok) {
+          if (!ok) return;
+          putMeal(ctx, date, function (meal) {
+            return Object.assign({}, meal, {
+              dishes: (meal.dishes || []).filter(function (y) { return y.id !== d.id; })
+            });
+          });
+          close();
+          ui.toast(label + 'を外しました');
+        });
+    }));
+    actions.push(ui.btn('保存', 'primary', function () {
+      var keep = items.filter(function (it) { return String(it.name || '').trim(); });
+      putMeal(ctx, date, function (meal) {
+        return Object.assign({}, meal, {
+          dishes: (meal.dishes || []).map(function (y) {
+            if (y.id !== d.id) return y;
+            return Object.assign({}, y, {
+              name: nameIn.value.trim(),
+              budget: U.num(budgetIn.value, 0),
+              items: keep
+            });
+          })
+        });
+      });
+      close();
+      ui.toast('決めました');
+    }));
+
+    close = ui.sheet({ title: label + 'の材料と予算', body: body, actions: actions });
+  }
+
+  /* その食事を書き換えて、下書きか保存ぶんに戻す */
+  function putMeal(ctx, date, fn) {
+    var m = ctx.m;
+    var next = S.normalizeMenu(Object.assign({}, m, {
+      meals: (m.meals || []).map(function (x) {
+        return x.slot === ctx.meal.slot ? fn(x) : x;
+      }),
+      at: m.at
+    }));
+    if (ctx.draft) { mDraft = next; DL.app.render(); }
+    else S.setMenu(date, next);       // 保存で描き直しが走る
+  }
+
+  /* 一品を足す。役どころを選ぶと、名前の無い枠ができる。
+     そのあと「考えてもらう」を押すか、材料と予算を決めてから押す */
+  function addDishBtn(m, meal, date, draft) {
+    if ((meal.dishes || []).length >= 8) return null;
+    return el('button', {
+      type: 'button', class: 'mn-redo mn-adddish',
+      'aria-label': '一品を足す',
+      onclick: function () {
+        var close;
+        var body = el('div', { class: 'form' }, [
+          el('p', { class: 'muted small', text: 'どの役どころで足しますか。'
+            + '同じ役どころを何品でも並べられます（副菜1・副菜2…）。' }),
+          el('div', { class: 'presets' }, S.DISH_ROLES.map(function (role) {
+            return el('button', {
+              type: 'button', class: 'preset', text: role,
+              onclick: function () {
+                putMeal({ m: m, meal: meal, draft: draft }, date, function (x) {
+                  return Object.assign({}, x, {
+                    dishes: (x.dishes || []).concat([
+                      { id: U.uid(), role: role, name: '', budget: 0,
+                        items: [], seasonings: [], steps: [] }
+                    ])
+                  });
+                });
+                close();
+                ui.toast(role + 'の枠を足しました。「考えてもらう」で中身が入ります');
+              }
+            });
+          }))
+        ]);
+        close = ui.sheet({
+          title: '一品を足す', body: body,
+          actions: [ui.btn('やめる', 'ghost', function () { close(); })]
+        });
+      }
+    }, [ui.icon('plus', 13), el('span', { text: '一品を足す' })]);
+  }
+
   /**
    * 一品を差し替えた献立を作る。
    * 買い物は返ってきたぶんで置き替えるが、買った印は品名で引き継ぐ。
    */
   function swapDish(m, meal, d, r) {
     var meals = (m.meals || []).map(function (x) {
-      if (x !== meal) return x;
+      if (x.slot !== meal.slot) return x;
       return Object.assign({}, x, {
         // 主菜が変われば呼び名も変わる。返ってこなければ元のまま
         name: r.name || x.name,
-        dishes: (x.dishes || []).map(function (y) { return y === d ? r.dish : y; })
+        /* 当てるのは id。同じ役どころが何品も並ぶので、
+           名前や並び順では指せない。
+           手で決めた予算と材料は、新しい一品にも引き継ぐ */
+        dishes: (x.dishes || []).map(function (y) {
+          if (y.id !== d.id) return y;
+          return Object.assign({}, r.dish, {
+            id: d.id,
+            budget: d.budget,
+            items: (r.dish.items || []).length ? r.dish.items : d.items
+          });
+        })
       });
     });
     var got = {};
@@ -2797,6 +2995,10 @@
           return dishBox(d, date, find, { m: m, meal: x, draft: !!draft });
         })));
       }
+      /* 主菜・副菜の2品に縛らず、何品でも足せるようにする。
+         足したぶんは、1品ずつ別々に考えてもらえる */
+      var add = addDishBtn(m, x, date, !!draft);
+      if (add) open.appendChild(el('div', { class: 'mn-dish-add' }, add));
       // 前に採ってあった献立は、手順が一品ごとではなく献立ぜんぶで1つ
       if (x.steps.length) {
         open.appendChild(el('ol', { class: 'mn-steps' }, x.steps.map(function (s) {

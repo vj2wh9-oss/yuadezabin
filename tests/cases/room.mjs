@@ -173,6 +173,60 @@ export default {
       r = await run(page);
       s.ok('締切は入れない', r.足した, 0);
 
+      /* ---- 今日やることの1行 ----
+         ROOM RESERVE のぶんは毎日いくつも並ぶので、
+         「日常」の札をやめ、時間と備考を同じ行に詰めて2行に収める */
+      await page.evaluate(() => {
+        const S = window.DL.store, U = window.DL.util, T = U.today();
+        S.addEvent({ date: T, title: 'ROOM RESERVE', start: '13:00', end: '15:00',
+          memo: '在宅不可' });
+        S.addEvent({ date: T, title: '歯医者', start: '10:00', end: '11:00',
+          memo: '保険証を持っていく' });
+      });
+      await open(page, base, '#/home');
+
+      /* 画面で実際に何行になっているかを測る。
+         行の数は、字の上端がいくつあるかで数える（折り返しも拾える） */
+      const look = (name) => page.evaluate((nm) => {
+        const row = [...document.querySelectorAll('.home-plan')]
+          .filter((n) => n.textContent.indexOf(nm) >= 0)[0];
+        if (!row) return null;
+        const main = row.querySelector('.row-main');
+        const sub = row.querySelector('.row-sub');
+        /* 行の数は、字のまん中の高さをまとめて数える。
+           札（chip）には余白と枠があるので、上端だと同じ行でもずれる */
+        const mids = [];
+        [...main.querySelectorAll('*')].forEach((n) => {
+          if (n.children.length || !n.textContent.trim()) return;
+          const r = n.getBoundingClientRect();
+          const mid = r.top + r.height / 2;
+          if (!mids.some((m) => Math.abs(m - mid) < 7)) mids.push(mid);
+        });
+        const tops = mids;
+        return {
+          文: main.innerText.replace(/\n+/g, ' / '),
+          行数: tops.length,
+          日常: main.textContent.indexOf('日常') >= 0,
+          備考の段落: !!row.querySelector('.ev-memo'),
+          備考は時間と同じ行: [...sub.children].some((n) => n.textContent.indexOf('在宅') >= 0
+            || n.textContent.indexOf('保険証') >= 0)
+        };
+      }, name);
+
+      const rr = await look('ROOM RESERVE');
+      s.note('ROOM RESERVE の行: ' + JSON.stringify(rr));
+      s.yes('「日常」は出さない', !rr.日常);
+      s.ok('見た目も2行', rr.行数, 2);
+      s.yes('備考は時間と同じ行に入る', rr.備考は時間と同じ行);
+      s.yes('備考の段落は作らない', !rr.備考の段落);
+
+      /* 手で入れた予定は、これまでどおり（「日常」の札と、備考は別の行） */
+      const own = await look('歯医者');
+      s.note('手で入れた予定の行: ' + JSON.stringify(own));
+      s.yes('「日常」は出したまま', own.日常);
+      s.yes('備考は別の段落のまま', own.備考の段落);
+      s.yes('そのぶん3行になる', own.行数 >= 3);
+
       /* ---- 見張りが拾ったものを、ホームに出す ----
          見に行くのは同期サーバーの役目なので、ここで確かめるのは
          「届いたものをホームに出せること」と「片づけられること」 */
