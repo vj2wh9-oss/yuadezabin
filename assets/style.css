@@ -904,6 +904,9 @@ a.alert-main { text-decoration: none; }
 }
 .ev-repeat { display: flex; flex-direction: column; gap: 8px; }
 
+/* その料理の方向（主役・作りかた・味）。字だけ小さく添える */
+.mn-axes { margin: 1px 0 2px; letter-spacing: .02em; }
+
 /* 一品ずつ足せるようにしたので、まだ名前の決まっていない枠も並ぶ。
    中身が入るまでは、点線の枠で「これから」と分かるようにする */
 .mn-dish.empty { border-top-style: dashed; }

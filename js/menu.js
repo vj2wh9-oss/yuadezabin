@@ -321,7 +321,13 @@
         variety: !!o.variety,
         /* 同じものばかり出ないよう、最近のぶんを渡す。
            星2以下を付けたものも、あまり出さないほうへ寄せる */
-        avoid: (o.avoid || []).concat(S.recentMenuNames(30, 40)).slice(0, 30),
+        /* 最近出した料理。窓が狭いと、ひと回りして同じものが戻ってくるので
+           広めに渡す（トークンは増えるが、幅のほうが要る） */
+        avoid: (o.avoid || []).concat(S.recentMenuNames(60, 120)).slice(0, 120),
+        // 最近どの方向ばかりか。これら以外から選んでもらう
+        recentAxes: S.recentAxes(AXIS_DAYS, AXIS_TOP),
+        // 今回の方向。こちらで振って渡す
+        direction: o.direction || rollDirection(),
         // 使いたい食材。入れてあれば、必ずそれを主にした献立にしてもらう
         use: (o.use || []).slice(0, 8),
         /* 作りたいもの（料理そのもの）。[{name, role}]。
@@ -380,6 +386,44 @@
    * @param {object} o {menu 献立, slot, dish 出し直す一品, genre, budget, date}
    * @returns {Promise<object>} {dish, shopping, note, match}
    */
+  /* ---------------- 今回の方向 ----------------
+
+     「毎回ちがう方向で」と頼むだけでは、向こうは前回を知らないので
+     結局いつもの一皿に寄る。そこで方向をこちらで振ってから渡す。
+
+     振り方は「最近出ていないものから、でたらめに1つ」。
+     最近のぶんを外すので、ひと回りするまで同じ方向は戻ってこない。 */
+
+  /* 最近の方向を見るときの、さかのぼる日数と、1軸あたりの数 */
+  var AXIS_DAYS = 21;
+  var AXIS_TOP = 4;
+
+  function pick(list) {
+    return list.length ? list[Math.floor(Math.random() * list.length)] : '';
+  }
+
+  /** その軸で、最近出ていないものから1つ。全部出ていたら、全部から1つ */
+  function freshOne(all, used) {
+    var left = all.filter(function (x) {
+      return x !== 'その他' && (used || []).indexOf(x) < 0;
+    });
+    return pick(left.length ? left : all.filter(function (x) { return x !== 'その他'; }));
+  }
+
+  /**
+   * 今回の方向を振る。
+   * @param {object} [recent] S.recentAxes() の返り。無ければ自分で引く
+   * @returns {{base:string, how:string, taste:string}}
+   */
+  function rollDirection(recent) {
+    var r = recent || S.recentAxes(AXIS_DAYS, AXIS_TOP);
+    return {
+      base: freshOne(S.DISH_BASE, r.base),
+      how: freshOne(S.DISH_HOW, r.how),
+      taste: freshOne(S.DISH_TASTE, r.taste)
+    };
+  }
+
   /* その一品に使ってもらう食材。手で入れた材料が先、献立ぜんぶのぶんは後ろ */
   function dishUse(d, use) {
     var out = [];
@@ -389,6 +433,22 @@
     };
     ((d && d.items) || []).forEach(function (it) { add(it && it.name); });
     (use || []).forEach(add);
+    return out;
+  }
+
+  /* 残る一品の方向を、「最近のぶん」に足す。
+     同じ食事の中で、主役や味が重なるのを避けるため */
+  function withKeep(recent, others) {
+    var out = {
+      base: (recent.base || []).slice(),
+      how: (recent.how || []).slice(),
+      taste: (recent.taste || []).slice()
+    };
+    (others || []).forEach(function (x) {
+      ['base', 'how', 'taste'].forEach(function (k) {
+        if (x[k] && out[k].indexOf(x[k]) < 0) out[k].push(x[k]);
+      });
+    });
     return out;
   }
 
@@ -443,7 +503,11 @@
         servings: U.num(m.servings, 1) === 2 ? 2 : 1,
         genre: GENRE_LABEL[o.genre] ? o.genre : '',
         // いま出ている一品と、最近の献立は避ける
-        avoid: [d.name].concat(S.recentMenuNames(30, 40)).slice(0, 30),
+        avoid: [d.name].concat(S.recentMenuNames(60, 120)).slice(0, 120),
+        recentAxes: S.recentAxes(AXIS_DAYS, AXIS_TOP),
+        /* 今回の方向。同じ食事に残る一品と重ならないよう、
+           そちらの方向も「最近のぶん」として足してから振る */
+        direction: o.direction || rollDirection(withKeep(S.recentAxes(AXIS_DAYS, AXIS_TOP), others)),
         /* 使いたい食材。献立ぜんぶに言ってあるぶんと、
            その一品に手で入れてある材料を合わせて渡す
            （一品に材料を入れてあれば、それを使った料理になる） */
@@ -617,6 +681,7 @@
     GENRES: GENRES, GENRE_LABEL: GENRE_LABEL,
     ready: ready, suggest: suggest, suggestDish: suggestDish, send: send, namesOf: namesOf,
     roleLabel: roleLabel, dishUse: dishUse,
+    rollDirection: rollDirection, AXIS_DAYS: AXIS_DAYS, AXIS_TOP: AXIS_TOP,
     slotsLabel: slotsLabel, slotsJa: slotsJa, useKnownPrice: useKnownPrice,
     season: season,
     extras: extras, seasoningState: seasoningState, matcher: matcher, pantryMap: pantryMap,

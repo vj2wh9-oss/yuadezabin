@@ -2691,11 +2691,30 @@
   var MENU_SLOTS = ['breakfast', 'lunch', 'dinner'];
   var DISH_ROLES = ['主菜', '副菜', '汁物', '主食'];
 
+  /* ---- 料理の「方向」 ----
+
+     放っておくと「鶏の照り焼き」「豚の生姜焼き」あたりばかりが出てくる。
+     名前だけを避けさせても、豚の生姜焼き→豚の味噌炒め のように
+     「名前は別・中身は同じ」が出てしまう。
+
+     そこで一品ごとに、主役の食材・作りかた・味の方向を名乗ってもらって控え、
+     次に頼むときに「最近はこの方向ばかりなので、別の方向で」と渡す。
+     sync/worker.js の DISH_BASE / DISH_HOW / DISH_TASTE と同じ中身。 */
+
+  var DISH_BASE = ['鶏', '豚', '牛', 'ひき肉', '魚', 'えび・いか・貝',
+    '卵', '豆腐・大豆製品', '野菜', 'その他'];
+  var DISH_HOW = ['焼く', '炒める', '煮る', '揚げる', '蒸す', '茹でる',
+    '和える', '炊く', '鍋', 'オーブン', '生'];
+  var DISH_TASTE = ['しょうゆ', 'みそ', '塩', 'だし', '甘辛', '酢', 'ごま',
+    'バター', 'トマト', 'クリーム', 'カレー・スパイス', '中華', 'オイスター',
+    'にんにく', '柚子こしょう', 'ナンプラー', 'キムチ', 'チーズ', 'ポン酢', 'その他'];
+
   /* 一品ぶん。前は品名の文字列だけだったので、その形でも受ける */
   function normalizeDish(d) {
     if (typeof d !== 'object' || !d) {
       return { id: U.uid(), role: '', name: String(d == null ? '' : d).trim().slice(0, 60),
-        budget: 0, items: [], seasonings: [], steps: [] };
+        budget: 0, base: '', how: '', taste: '',
+        items: [], seasonings: [], steps: [] };
     }
     return {
       /* 一品ごとの見分け。同じ役どころを何品でも並べられるようにしたので
@@ -2707,6 +2726,11 @@
       /* この一品だけの予算。0 なら決めていない（献立ぜんぶの予算で考える）。
          「副菜は300円まで」のように、一品ずつ決められるようにしてある */
       budget: Math.max(0, Math.round(U.num(d.budget, 0))),
+      /* その一品の方向。向こうが名乗ってくる。
+         控えておいて、次に頼むときの「別の方向で」に使う */
+      base: DISH_BASE.indexOf(d.base) >= 0 ? d.base : '',
+      how: DISH_HOW.indexOf(d.how) >= 0 ? d.how : '',
+      taste: DISH_TASTE.indexOf(d.taste) >= 0 ? d.taste : '',
       /* この一品に使う食材。買い物（shopping）のどれを使うかを結び付ける。
          品名は shopping と同じ字で入ってくる。
          昔の献立には入っていないので、空のこともある */
@@ -3279,6 +3303,37 @@
    * @param {number} [days] 何日さかのぼるか
    * @param {number} [max] 何件まで
    */
+  /**
+   * 最近どの方向の料理ばかり出ているか。
+   * 新しい日から見て、よく出ているものを前に並べる。
+   * @param {number} [days] 何日ぶんさかのぼるか
+   * @param {number} [max] 1つの軸ごとに、いくつまで返すか
+   * @returns {{base:Array, how:Array, taste:Array}}
+   */
+  function recentAxes(days, max) {
+    var from = U.addDays(U.today(), -(days || 21));
+    var count = { base: {}, how: {}, taste: {} };
+    Object.keys(state.settings.menus || {}).forEach(function (d) {
+      if (U.cmp(d, from) < 0) return;
+      (state.settings.menus[d].meals || []).forEach(function (x) {
+        (x.dishes || []).forEach(function (dd) {
+          ['base', 'how', 'taste'].forEach(function (k) {
+            var v = dd[k];
+            // 「その他」は方向として意味を持たないので数えない
+            if (!v || v === 'その他') return;
+            count[k][v] = (count[k][v] || 0) + 1;
+          });
+        });
+      });
+    });
+    var top = function (k) {
+      return Object.keys(count[k])
+        .sort(function (a, b) { return count[k][b] - count[k][a]; })
+        .slice(0, Math.max(0, max || 4));
+    };
+    return { base: top('base'), how: top('how'), taste: top('taste') };
+  }
+
   function recentMenuNames(days, max) {
     var out = [];
     var from = U.addDays(U.today(), -(days || 30));
@@ -6129,6 +6184,8 @@
     recentMenuNames: recentMenuNames, normalizeMenu: normalizeMenu,
     syncMenuShopping: syncMenuShopping,
     normalizeDish: normalizeDish, DISH_ROLES: DISH_ROLES,
+    DISH_BASE: DISH_BASE, DISH_HOW: DISH_HOW, DISH_TASTE: DISH_TASTE,
+    recentAxes: recentAxes,
     pantry: pantry, getPantry: getPantry, addPantry: addPantry,
     updatePantry: updatePantry, removePantry: removePantry,
     leftovers: leftovers, getLeftover: getLeftover, addLeftover: addLeftover,

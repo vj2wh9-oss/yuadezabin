@@ -177,6 +177,63 @@ export default {
         keep: [{ role: '主菜', name: '鶏の照り焼き' }], servings: 1
       })).prompt));
 
+    /* ---- 料理の幅 ----
+       名前を避けさせるだけでは「豚の生姜焼き → 豚の味噌炒め」が出る。
+       方向（主役・作りかた・味）を名指しで渡して、必ず散らす */
+    const w = await ask('/v1/menu', {
+      budget: 1500, slots: ['dinner'], servings: 1,
+      recentAxes: { base: ['豚', '鶏'], how: ['炒める'], taste: ['しょうゆ', 'みそ'] },
+      direction: { base: '魚', how: '蒸す', taste: '柚子こしょう' }
+    });
+    s.ok('通る', w.status, 200);
+    s.yes('最近の主役を名指しで外す',
+      /最近の主役の食材は 豚・鶏 が続いています。今回はこれら以外から選んでください/.test(w.prompt));
+    s.yes('最近の作りかたも', /最近の作りかたは 炒める が続いています/.test(w.prompt));
+    s.yes('最近の味の方向も', /最近の味の方向は しょうゆ・みそ が続いています/.test(w.prompt));
+    s.yes('今回の方向を指す',
+      /今回の主菜は、主役の食材は「魚」、作りかたは「蒸す」、味の方向は「柚子こしょう」 で組んでください/
+        .test(w.prompt));
+    s.yes('どうしても噛み合わないときの逃げ道も書く',
+      /いちばん近いものに替えて構いません/.test(w.prompt)
+      && /「いつもの定番」に戻すのではなく/.test(w.prompt));
+    s.yes('副菜は主菜と重ねない、と言う',
+      /副菜・汁物は、主菜と重ならない方向で組んでください/.test(w.prompt));
+    s.yes('一品ごとに方向を名乗ってもらう',
+      /主役の食材（base）・作りかた（how）・味の方向（taste）を、決められた選択肢から選んで書いてください/
+        .test(w.prompt));
+
+    /* 選択肢に無い字は落とす（向こうへ変な方向を渡さない） */
+    const bad = await ask('/v1/menu', {
+      budget: 1500, slots: ['dinner'], servings: 1,
+      recentAxes: { base: ['うなぎ'], how: ['ジュッとやる'], taste: ['ふしぎ味'] },
+      direction: { base: 'うなぎ', how: '蒸す', taste: 'ふしぎ味' }
+    });
+    s.yes('知らない軸の値は渡さない', !/うなぎ|ジュッ|ふしぎ味/.test(bad.prompt));
+    s.yes('使える値だけは残る',
+      /今回の主菜は、作りかたは「蒸す」 で組んでください/.test(bad.prompt));
+
+    /* 作りたいものを指されているときは、方向の縛りを当てない */
+    const wd = await ask('/v1/menu', {
+      budget: 1500, slots: ['dinner'], servings: 1,
+      want: [{ name: 'カレー', role: '主菜' }],
+      direction: { base: '魚', how: '蒸す', taste: '柚子こしょう' }
+    });
+    s.yes('作りたいものには、方向を当てない',
+      /今回の方向を指す、\s*という決まりは、指された料理には当てはめないでください/
+        .test(wd.prompt.replace(/\n/g, '')));
+
+    /* 一品だけ出し直すときも同じ */
+    const wo = await ask('/v1/menu/dish', {
+      budget: 1200, slot: 'dinner', role: '副菜', old: 'おひたし', servings: 1,
+      recentAxes: { base: ['豆腐・大豆製品'], how: [], taste: [] },
+      direction: { base: '野菜', how: '和える', taste: '酢' }
+    });
+    s.ok('一品ぶんも通る', wo.status, 200);
+    s.yes('一品ぶんでも方向を指す',
+      /今回のこの一品は、主役の食材は「野菜」、作りかたは「和える」、味の方向は「酢」/.test(wo.prompt));
+    s.yes('一品ぶんでは、副菜の断りは出さない',
+      !/副菜・汁物は、主菜と重ならない方向で組んでください/.test(wo.prompt));
+
     return s;
   }
 };

@@ -196,6 +196,79 @@ export default {
       s.ok('外すと4品になる', (await dishes(page)).map((d) => d.呼び名),
         ['主菜', '副菜1', '副菜2', '副菜3']);
 
+      /* ---- 料理の幅 ----
+         同じ方向ばかり出るのを防ぐしかけ。
+         一品ごとに方向（主役・作りかた・味）を控え、
+         次に頼むときは最近出ていない方向から振る */
+      s.ok('向こうが名乗った方向を控える', await page.evaluate(() => {
+        const S = window.DL.store, U = window.DL.util, T = U.today();
+        const m = S.getMenu(T);
+        m.meals[0].dishes[0].base = '豚';
+        m.meals[0].dishes[0].how = '炒める';
+        m.meals[0].dishes[0].taste = 'みそ';
+        // 選択肢に無い字は落とす
+        m.meals[0].dishes[1].base = 'うなぎ';
+        m.meals[0].dishes[1].how = '和える';
+        S.setMenu(T, m);
+        const d = S.getMenu(T).meals[0].dishes;
+        return [d[0].base + '/' + d[0].how + '/' + d[0].taste,
+          d[1].base + '/' + d[1].how];
+      }), ['豚/炒める/みそ', '/和える']);
+
+      s.ok('最近の方向を、よく出ている順に出す', await page.evaluate(() => {
+        const S = window.DL.store, U = window.DL.util, T = U.today();
+        // 鶏を3回、豚を1回。その他は数えない
+        S.setMenu(U.addDays(T, 1), { servings: 1, budget: 1000,
+          meals: [{ slot: 'dinner', name: 'a', dishes: [
+            { role: '主菜', name: 'a1', base: '鶏', how: '焼く', taste: '塩' },
+            { role: '副菜', name: 'a2', base: 'その他', how: '和える', taste: '酢' }
+          ] }] });
+        S.setMenu(U.addDays(T, 2), { servings: 1, budget: 1000,
+          meals: [{ slot: 'dinner', name: 'b', dishes: [
+            { role: '主菜', name: 'b1', base: '鶏', how: '焼く', taste: 'しょうゆ' }
+          ] }] });
+        S.setMenu(U.addDays(T, 3), { servings: 1, budget: 1000,
+          meals: [{ slot: 'dinner', name: 'c', dishes: [
+            { role: '主菜', name: 'c1', base: '鶏', how: '煮る', taste: 'しょうゆ' }
+          ] }] });
+        const a = S.recentAxes(21, 4);
+        /* 同じ数のものどうしの前後は、どちらでもよい。
+           ここで見たいのは「よく出ているものが入る」ことと
+           「その他は数えない」ことだけ */
+        return [a.base, a.how.indexOf('焼く') >= 0, a.base.indexOf('その他') < 0];
+      }), [['鶏', '豚'], true, true]);
+
+      s.yes('振るのは、最近出ていない方向から', await page.evaluate(() => {
+        const M = window.DL.menu, S = window.DL.store;
+        const recent = { base: ['鶏', '豚'], how: ['焼く', '炒める'], taste: ['しょうゆ'] };
+        // 何度振っても、最近のぶんは出てこない
+        for (let i = 0; i < 40; i++) {
+          const d = M.rollDirection(recent);
+          if (recent.base.indexOf(d.base) >= 0) return false;
+          if (recent.how.indexOf(d.how) >= 0) return false;
+          if (recent.taste.indexOf(d.taste) >= 0) return false;
+          if (d.base === 'その他' || d.how === 'その他' || d.taste === 'その他') return false;
+          if (S.DISH_BASE.indexOf(d.base) < 0) return false;
+        }
+        return true;
+      }));
+
+      s.yes('何度も振れば、ひとところに寄らない', await page.evaluate(() => {
+        const M = window.DL.menu;
+        const seen = {};
+        for (let i = 0; i < 60; i++) seen[M.rollDirection({ base: [], how: [], taste: [] }).base] = true;
+        // 主役は9通り（その他を除く）。60回振れば、半分以上は出るはず
+        return Object.keys(seen).length >= 5;
+      }));
+
+      s.yes('全部出てしまっていても、振れる（止まらない）', await page.evaluate(() => {
+        const M = window.DL.menu, S = window.DL.store;
+        const d = M.rollDirection({
+          base: S.DISH_BASE.slice(), how: S.DISH_HOW.slice(), taste: S.DISH_TASTE.slice()
+        });
+        return !!d.base && !!d.how && !!d.taste;
+      }));
+
       s.ok('画面のエラー', errors, []);
     });
     return s;

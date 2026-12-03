@@ -673,6 +673,25 @@ function chunk(s, max) {
      ・値段はスーパーの並の売値。買う単位（1袋・1パック）で数える
      ・予算に収める。余らせるのは構わないが、超えない */
 
+/* ---- 料理の「方向」 ----
+
+   放っておくと「鶏の照り焼き」「豚の生姜焼き」あたりばかりが出てくる。
+   名前だけを避けさせても、豚の生姜焼き→豚の味噌炒め のように
+   「名前は別・中身は同じ」が出てしまう。
+
+   そこで一品ごとに、主役の食材・作りかた・味の方向を名乗ってもらう。
+   こちらはそれを控えておき、次に頼むときに
+   「最近はこの方向ばかりなので、別の方向で」と渡せるようにする。
+   アプリ側（js/menu.js の AXES）と同じ中身をそろえてある。 */
+
+const DISH_BASE = ['鶏', '豚', '牛', 'ひき肉', '魚', 'えび・いか・貝',
+  '卵', '豆腐・大豆製品', '野菜', 'その他'];
+const DISH_HOW = ['焼く', '炒める', '煮る', '揚げる', '蒸す', '茹でる',
+  '和える', '炊く', '鍋', 'オーブン', '生'];
+const DISH_TASTE = ['しょうゆ', 'みそ', '塩', 'だし', '甘辛', '酢', 'ごま',
+  'バター', 'トマト', 'クリーム', 'カレー・スパイス', '中華', 'オイスター',
+  'にんにく', '柚子こしょう', 'ナンプラー', 'キムチ', 'チーズ', 'ポン酢', 'その他'];
+
 const MENU_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -697,13 +716,27 @@ const MENU_SCHEMA = {
             items: {
               type: 'object',
               additionalProperties: false,
-              required: ['role', 'name', 'items', 'seasonings', 'steps'],
+              required: ['role', 'name', 'base', 'how', 'taste', 'items', 'seasonings', 'steps'],
               properties: {
                 role: {
                   type: 'string', enum: ['主菜', '副菜', '汁物', '主食'],
                   description: 'その一品の役どころ'
                 },
                 name: { type: 'string', description: '品名。例）鶏の照り焼き' },
+                /* その一品がどの方向の料理か。次に頼むときの「別の方向で」に使う。
+                   当てはまるものが無ければ「その他」 */
+                base: {
+                  type: 'string', enum: DISH_BASE,
+                  description: '主役の食材。副菜など主役がはっきりしないものは「野菜」か「その他」'
+                },
+                how: {
+                  type: 'string', enum: DISH_HOW,
+                  description: '主な作りかた'
+                },
+                taste: {
+                  type: 'string', enum: DISH_TASTE,
+                  description: '味の方向'
+                },
                 /* その一品が使う食材。買い物（shopping）のどれを使うかを
                    結び付けるためのもの。品名は shopping と同じ字で書いてもらう。
                    一品を入れ替えたとき、その一品のためだけに買うものを
@@ -873,8 +906,8 @@ function menuCommonLines(o, one) {
       + '別の料理に替えて予算を守る、ということはしないでください。');
     /* 上のほうに「毎回ちがう食材・調理法・味つけで」と書いてある。
        指された料理には、それを当てはめられると困る */
-    lines.push('料理の幅を広げる・毎回ちがう方向から選ぶ、という決まりは、'
-      + '指された料理には当てはめないでください。'
+    lines.push('料理の幅を広げる・毎回ちがう方向から選ぶ・今回の方向を指す、'
+      + 'という決まりは、指された料理には当てはめないでください。'
       + 'それらは指されたとおりに作り、幅を広げるのは残りの一品でしてください。');
     if (!one) {
       lines.push('役どころを指していない一品（指された料理以外）は、'
@@ -885,8 +918,47 @@ function menuCommonLines(o, one) {
     lines.push((one ? 'この一品は、次のものとは別の料理にしてください：'
       : '次の料理は最近出したので、それとは別のものにしてください'
         + '（名前を少し変えただけのもの、味つけを変えただけの同じ料理も駄目です）：')
-      + o.avoid.slice(0, 30).join('、'));
+      + o.avoid.slice(0, 80).join('、'));
   }
+  /* 最近どの方向ばかり出ているか。名前を避けさせるだけでは
+     「豚の生姜焼き → 豚の味噌炒め」のように、名前だけ別のものが出る。
+     主役・作りかた・味の、どれが続いているかを名指しで渡す */
+  if (o.recentAxes) {
+    const a = o.recentAxes;
+    const say = (label, list) => {
+      if (!list || !list.length) return;
+      lines.push('最近の' + label + 'は ' + list.join('・')
+        + ' が続いています。今回はこれら以外から選んでください。');
+    };
+    say('主役の食材', a.base);
+    say('作りかた', a.how);
+    say('味の方向', a.taste);
+  }
+  /* 今回の方向。こちらで振ってから渡す。
+     「毎回ちがう方向で」と頼むだけでは、向こうは前回を知らないので
+     結局いつもの一皿に寄る。方向をこちらから指せば、必ず散る */
+  if (o.direction && (o.direction.base || o.direction.how || o.direction.taste)) {
+    const d = o.direction;
+    const bits = [];
+    if (d.base) bits.push('主役の食材は「' + d.base + '」');
+    if (d.how) bits.push('作りかたは「' + d.how + '」');
+    if (d.taste) bits.push('味の方向は「' + d.taste + '」');
+    lines.push('今回の' + (one ? 'この一品' : '主菜') + 'は、' + bits.join('、')
+      + ' で組んでください。');
+    lines.push('この3つの取り合わせで無理のない料理が思いつかないときだけ、'
+      + 'いちばん近いものに替えて構いません。'
+      + 'ただし「いつもの定番」に戻すのではなく、'
+      + 'その方向からできるだけ外れない料理にしてください。');
+    if (!one) {
+      lines.push('副菜・汁物は、主菜と重ならない方向で組んでください'
+        + '（主菜と同じ主役の食材・同じ味の方向にしないこと）。');
+    }
+  }
+  /* 一品ごとに、その料理がどの方向かを名乗ってもらう。
+     次に頼むときの「別の方向で」に使う */
+  lines.push('一品ごとに、その料理の 主役の食材（base）・作りかた（how）・'
+    + '味の方向（taste）を、決められた選択肢から選んで書いてください。'
+    + '副菜など主役がはっきりしないものは base を「野菜」か「その他」にしてください。');
   // 作ってみて口に合わなかったもの。避けきれないときも、頻度は落としてもらう
   if (o.disliked && o.disliked.length) {
     lines.push('次の料理はこの人の好みに合いませんでした。避けてください：'
@@ -1041,13 +1113,49 @@ function menuOpts(body) {
   return o;
 }
 
+/* 最近の方向。決めてある選択肢に無い字は落とす */
+function pickAxes(v) {
+  if (!v || typeof v !== 'object') return null;
+  const take = (list, ok) => (Array.isArray(list) ? list : [])
+    .map((x) => String(x || '').trim())
+    .filter((x) => ok.indexOf(x) >= 0)
+    .slice(0, 8);
+  const out = {
+    base: take(v.base, DISH_BASE),
+    how: take(v.how, DISH_HOW),
+    taste: take(v.taste, DISH_TASTE)
+  };
+  return (out.base.length || out.how.length || out.taste.length) ? out : null;
+}
+
+/* 今回の方向。1つずつ。選択肢に無い字は空にする */
+function pickOne(v) {
+  if (!v || typeof v !== 'object') return null;
+  const one = (x, ok) => {
+    const t = String(x || '').trim();
+    return ok.indexOf(t) >= 0 ? t : '';
+  };
+  const out = {
+    base: one(v.base, DISH_BASE),
+    how: one(v.how, DISH_HOW),
+    taste: one(v.taste, DISH_TASTE)
+  };
+  return (out.base || out.how || out.taste) ? out : null;
+}
+
 function menuOptsRaw(body) {
   return {
     servings: Number(body.servings) === 2 ? 2 : 1,
     // 知らない値は指定なし扱い（古いアプリからは そもそも来ない）
     genre: GENRE_JA[String(body.genre || '')] ? String(body.genre) : '',
-    avoid: (Array.isArray(body.avoid) ? body.avoid : []).slice(0, 40)
+    /* 最近出した料理の名前。幅を持たせたいので、広めに受ける
+       （窓が狭いと、ひと回りして同じものが戻ってくる） */
+    avoid: (Array.isArray(body.avoid) ? body.avoid : []).slice(0, 120)
       .map((s) => String(s || '').slice(0, 40)).filter(Boolean),
+    /* 最近どの方向ばかり出ているか。{base:[], how:[], taste:[]} */
+    recentAxes: pickAxes(body.recentAxes),
+    /* 今回の方向。アプリ側で振ってから渡ってくる */
+    direction: pickOne(body.direction),
     // 使いたい食材。入れてあれば必ず使ってもらう
     use: (Array.isArray(body.use) ? body.use : []).slice(0, 8)
       .map((s) => String(s || '').trim().slice(0, 30)).filter(Boolean),

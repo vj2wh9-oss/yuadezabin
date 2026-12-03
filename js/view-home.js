@@ -2503,6 +2503,12 @@
       redoBtn(d, date, ctx),
       dishEditBtn(d, date, ctx)
     ]));
+    /* その料理の方向（主役・作りかた・味）。向こうが名乗ってきたぶん。
+       並べて見ると「今週は豚ばかりだ」と気づける */
+    var axes = [d.base, d.how, d.taste].filter(Boolean);
+    if (axes.length) {
+      box.appendChild(el('div', { class: 'mn-axes muted small', text: axes.join(' / ') }));
+    }
     // 手で入れた材料は、名前が決まる前から出しておく（何で作るかは決めてある）
     if (!d.name && (d.items || []).length) {
       box.appendChild(el('div', { class: 'mn-seas' }, [
