@@ -109,9 +109,40 @@
       end: open ? '' : addMin(start, min),
       open: open,
       min: open ? 0 : min,
-      // メモには在宅の可否だけを書く。付いていなければ空のまま
-      memo: homeOf(e)
+      /* メモには在宅の可否と、向こうの備考を書く。
+         どちらも無ければ空のまま */
+      memo: memoOf(e)
     };
+  }
+
+  /* ---------------- 備考 ----------------
+
+     向こうの画面で自由に書けるところ。どのキーで入ってくるかは
+     向こう次第なので、それらしい名前を順に見て、
+     見つからなければ題（title / name）を使う。
+     向こうは1行ぶんの自由入力を題へ入れてくることがある。 */
+
+  var NOTE_FIELDS = ['memo', 'note', 'notes', 'comment', 'remark', 'remarks',
+    'description', 'detail', 'details', 'text', 'body', '備考', 'メモ'];
+
+  /** その1件に付いている備考。無ければ空 */
+  function noteOf(e) {
+    for (var i = 0; i < NOTE_FIELDS.length; i++) {
+      var t = String((e && e[NOTE_FIELDS[i]]) == null ? '' : e[NOTE_FIELDS[i]]).trim();
+      if (t) return t.slice(0, 120);
+    }
+    return String((e && (e.title || e.name)) || '').trim().slice(0, 120);
+  }
+
+  /** 画面に出すメモ。在宅の可否と備考をつなげる */
+  function memoOf(e) {
+    var bits = [];
+    var home = homeOf(e);
+    if (home) bits.push(home);
+    var note = noteOf(e);
+    // 題をそのまま備考にしていると、在宅の可否と同じ字になることがある
+    if (note && note !== home) bits.push(note);
+    return bits.join(' / ');
   }
 
   /* ---------------- 在宅の可否 ----------------
@@ -284,15 +315,18 @@
   }
 
   /**
-   * 勤務種別を、こちらに登録の無い日だけ写す。
-   * @returns {{added:Array, kept:number}} added は写した日、kept は元からあった日の数
+   * 勤務種別を写す。向こう（ROOM RESERVE）を正とする。
+   * 向こうは人と共有の予定表で、勤務の決まりごとの出どころはあちらなので、
+   * こちらで決めてある日も、食い違っていれば向こうに合わせる。
+   * @returns {{added:Array, kept:number}} added は入れた・直した日、kept は同じだった日
    */
   function applyDuties(map) {
     var added = [], kept = 0;
     Object.keys(map || {}).sort().forEach(function (date) {
-      if (S.duty(date)) { kept++; return; }     // こちらの登録が勝つ。上書きしない
+      var was = S.duty(date);
+      if (was === map[date]) { kept++; return; }   // もう同じ
       S.setDuty(date, map[date]);
-      added.push({ date: date, kind: map[date] });
+      added.push({ date: date, kind: map[date], was: was });
     });
     return { added: added, kept: kept };
   }
@@ -645,7 +679,7 @@
     conf: conf, ready: ready, parseUrl: parseUrl,
     fetchEvents: fetchEvents, fetchAll: fetchAll, toPlan: toPlan, pull: pull, addMin: addMin,
     dutiesFrom: dutiesFrom, applyDuties: applyDuties, check: check, pullText: pullText,
-    homeText: homeText,
+    homeText: homeText, noteOf: noteOf, memoOf: memoOf,
     watch: watch, watchCount: watchCount, pushWatch: pushWatch, fetchWatch: fetchWatch,
     runWatch: runWatch, clearWatch: clearWatch, refreshWatch: refreshWatch, alerts: alerts
   };

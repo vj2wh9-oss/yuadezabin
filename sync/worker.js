@@ -3688,7 +3688,6 @@ function rwItem(e) {
   if (!e || typeof e !== 'object') return null;
   const id = String(e.id || '');
   if (!id) return null;
-  const home = rwHome(e);
   return {
     id,
     kind: String(e.kind || '').slice(0, 20),
@@ -3696,8 +3695,39 @@ function rwItem(e) {
     start: String(e.startTime || e.start || '').slice(0, 5),
     min: Number.isFinite(+e.durationMin) ? Math.round(+e.durationMin) : 0,
     title: String(e.title || e.name || '').slice(0, 60),
-    home
+    home: rwHome(e),
+    note: rwNote(e)
   };
+}
+
+/* 備考。向こうの画面で自由に書けるところ。
+   どのキーで入ってくるかは向こう次第なので、それらしい名前を順に見て、
+   見つからなければ題（title / name）を使う。
+   在宅の可否は別に持つので、ここでは拾わない。 */
+const RW_NOTE_FIELDS = [
+  'memo', 'note', 'notes', 'comment', 'remark', 'remarks',
+  'description', 'detail', 'details', 'text', 'body', '備考', 'メモ'
+];
+
+function rwNote(e) {
+  for (const k of RW_NOTE_FIELDS) {
+    const t = String(e[k] == null ? '' : e[k]).trim();
+    if (t) return t.slice(0, 120);
+  }
+  /* それらしいキーが無ければ、題を備考として扱う。
+     向こうは1行ぶんの自由入力をここへ入れてくることがある */
+  return String(e.title || e.name || '').trim().slice(0, 120);
+}
+
+/* 画面とメールに出す備考。在宅の可否と、自由入力をつなげる */
+function rwMemo(x) {
+  const bits = [];
+  const home = rwHomeJa(x && x.home);
+  if (home) bits.push('在宅' + home);
+  const note = String((x && x.note) || '').trim();
+  // 題をそのまま備考にしていると、在宅の可否と同じ字になることがある
+  if (note && bits.indexOf(note) < 0 && note !== home) bits.push(note);
+  return bits.join(' / ');
 }
 
 /* 在宅の可否。アプリ側と同じ見かたをする（ok / ng と、日本語の「可」「不可」） */
@@ -3718,7 +3748,7 @@ function rwHome(e) {
 
 /** 見くらべるときの持ち物。中身が同じなら同じ字になる */
 function rwFinger(x) {
-  return [x.kind, x.date, x.start, x.min, x.title, x.home].join('\u0001');
+  return [x.kind, x.date, x.start, x.min, x.title, x.home, x.note].join('\u0001');
 }
 
 /**
@@ -3739,8 +3769,39 @@ function rwDiff(before, after) {
   return out;
 }
 
+/**
+ * 勤務種別の変わりぶん。向こうを正とするので、
+ * 付いた・変わった・外れたをそのまま並べる。
+ * @returns {Array} [{what, duty:{date, now, was}}]
+ */
+function rwDutyDiff(before, after) {
+  const was = (before && typeof before === 'object') ? before : {};
+  const now = (after && typeof after === 'object') ? after : {};
+  const out = [];
+  Object.keys(now).sort().forEach((date) => {
+    if (was[date] === now[date]) return;
+    out.push({ what: was[date] ? 'duty-changed' : 'duty-added',
+      duty: { date, now: now[date], was: was[date] || '' } });
+  });
+  Object.keys(was).sort().forEach((date) => {
+    if (now[date] === undefined) {
+      out.push({ what: 'duty-removed', duty: { date, now: '', was: was[date] } });
+    }
+  });
+  return out;
+}
+
+const RW_DUTY_JA = { office: '出社', remote: 'リモートワーク', stay: '泊まり勤務' };
+
 /** 変更1つを、人が読める1行にする */
 function rwLine(c) {
+  if (c.duty) {
+    const d = c.duty;
+    const ja = (k) => RW_DUTY_JA[k] || k || 'なし';
+    if (c.what === 'duty-added') return '勤務　' + d.date + '　' + ja(d.now);
+    if (c.what === 'duty-removed') return '勤務　' + d.date + '　' + ja(d.was) + ' → なし';
+    return '勤務　' + d.date + '　' + ja(d.was) + ' → ' + ja(d.now);
+  }
   const x = c.now || c.was || {};
   const when = rwWhen(x);
   if (c.what === 'added') return '追加　' + when + rwTail(x);
@@ -3751,7 +3812,9 @@ function rwLine(c) {
   if ((b.home || '') !== (x.home || '')) {
     parts.push('在宅 ' + (rwHomeJa(b.home) || 'なし') + ' → ' + (rwHomeJa(x.home) || 'なし'));
   }
-  if ((b.title || '') !== (x.title || '')) parts.push('名前 ' + (b.title || '(なし)') + ' → ' + (x.title || '(なし)'));
+  if ((b.note || '') !== (x.note || '')) {
+    parts.push('備考 ' + (b.note || '(なし)') + ' → ' + (x.note || '(なし)'));
+  }
   if ((b.kind || '') !== (x.kind || '')) parts.push('種類 ' + (b.kind || '-') + ' → ' + (x.kind || '-'));
   return '変更　' + when + '（' + (parts.join(' / ') || '中身') + '）';
 }
@@ -3764,8 +3827,8 @@ function rwWhen(x) {
 
 function rwTail(x) {
   const bits = [];
-  if (x.home) bits.push('在宅' + rwHomeJa(x.home));
-  if (x.title) bits.push(x.title);
+  const memo = rwMemo(x);
+  if (memo) bits.push(memo);
   if (x.kind && x.kind !== 'normal') bits.push(x.kind);
   return bits.length ? '（' + bits.join(' / ') + '）' : '';
 }
@@ -3779,6 +3842,93 @@ function rwEnd(hhmm, min) {
   return two(Math.floor(t / 60)) + ':' + two(t % 60);
 }
 
+/* ---- 勤務種別（日付に付けた印） ----
+
+   向こうにも「出社／リモート／泊まり勤務」を日付に付けてある。
+   どのキーで返ってくるかは向こう次第なので、決め打ちにしない。
+   「勤務らしい名前のキー」を探し、その中身の言葉で3つに振り分ける。
+   アプリ側（js/roomreserve.js）と同じ見かたをする。 */
+
+const RW_DUTY_WORDS = [
+  { kind: 'stay', re: /泊|stay|overnight|宿泊/i },
+  { kind: 'remote', re: /リモート|在宅|テレワーク|remote|wfh|telework/i },
+  { kind: 'office', re: /出社|出勤|通勤|office|onsite|on-site|commute/i }
+];
+
+const RW_DUTY_KEY = new RegExp(
+  'duty|dutie|day ?mark|daymark|work ?style|work ?type|work ?kind'
+  + '|shift|attendance|kinmu|勤務|出勤形態|勤務形態|勤務種別'
+  + '|^type$|^mark$|^kind$|^status$', 'i');
+
+function rwDutyWord(v) {
+  if (typeof v === 'number' || typeof v === 'boolean') return '';
+  const t = String(v == null ? '' : v).trim();
+  if (!t || t.length > 40) return '';
+  for (const w of RW_DUTY_WORDS) if (w.re.test(t)) return w.kind;
+  return '';
+}
+
+/* ひとかたまりの中から、勤務らしいキーを探す。入れ子は3段まで */
+function rwDutyIn(o, any, depth) {
+  if (!o || typeof o !== 'object' || (depth || 0) > 3) return '';
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    const looks = any || RW_DUTY_KEY.test(k);
+    if (looks) {
+      const d = rwDutyWord(v);
+      if (d) return d;
+    }
+    if (v && typeof v === 'object') {
+      const deep = rwDutyIn(v, looks, (depth || 0) + 1);
+      if (deep) return deep;
+    }
+  }
+  return '';
+}
+
+const RW_DATE_FIELDS = ['dateKey', 'date', 'day', 'ymd', 'on'];
+const RW_ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+function rwDateOf(x) {
+  if (!x || typeof x !== 'object') return '';
+  for (const k of RW_DATE_FIELDS) if (RW_ISO.test(String(x[k] || ''))) return String(x[k]);
+  return '';
+}
+
+/** 向こうの返事から「日付 → 勤務」を組み立てる */
+function rwDutiesFrom(events, extra) {
+  const map = {};
+  const put = (date, kind) => { if (RW_ISO.test(date) && kind) map[date] = kind; };
+
+  (events || []).forEach((e) => {
+    const date = rwDateOf(e);
+    if (!date) return;
+    put(date, rwDutyIn(e, false, 0));
+  });
+
+  const walk = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 4) return;
+    if (Array.isArray(o)) {
+      o.forEach((x) => {
+        const date = rwDateOf(x);
+        if (date) put(date, rwDutyIn(x, true, 0));
+        else walk(x, depth + 1);
+      });
+      return;
+    }
+    Object.keys(o).forEach((k) => {
+      const v = o[k];
+      if (RW_ISO.test(k)) {
+        put(k, typeof v === 'object' ? rwDutyIn(v, true, 0) : rwDutyWord(v));
+        return;
+      }
+      walk(v, depth + 1);
+    });
+  };
+  walk(extra, 0);
+  return map;
+}
+
 /** 向こうの予定表を取ってきて、見くらべられる形にして返す */
 async function rwFetch(base, room) {
   if (!ROOM_ID.test(String(room || ''))) throw new Error('bad_room');
@@ -3787,8 +3937,8 @@ async function rwFetch(base, room) {
   if (origin.protocol !== 'https:' || !ROOM_HOST.test(origin.hostname)) {
     throw new Error('base_not_allowed');
   }
-  const target = origin.origin + '/api/rooms/' + encodeURIComponent(room) + '/events';
-  const res = await fetch(target, { headers: { accept: 'application/json' }, cf: { cacheTtl: 0 } });
+  const at = origin.origin + '/api/rooms/' + encodeURIComponent(room);
+  const res = await fetch(at + '/events', { headers: { accept: 'application/json' }, cf: { cacheTtl: 0 } });
   if (!res.ok) throw new Error('room_error_' + res.status);
   const text = await res.text();
   let data;
@@ -3798,7 +3948,32 @@ async function rwFetch(base, room) {
   raw.forEach((e) => { const x = rwItem(e); if (x) out.push(x); });
   // 並びは向こう任せなので、こちらでそろえる（並びだけの違いを変更と見ないため）
   out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return out;
+
+  /* 日付に付けた印（勤務種別）。events に混ざっていることもあるし、
+     別の入口にあることもある。無ければ黙って諦める（予定の見張りは止めない） */
+  const extra = {};
+  if (!Array.isArray(data)) {
+    Object.keys(data || {}).forEach((k) => {
+      if (k === 'events') return;
+      const v = data[k];
+      if (v && typeof v === 'object' && JSON.stringify(v).length <= 200000) extra[k] = v;
+    });
+  }
+  if (!Object.keys(extra).length) {
+    for (const path of ROOM_MARK_PATHS) {
+      try {
+        const r = await fetch(at + '/' + path, { headers: { accept: 'application/json' }, cf: { cacheTtl: 0 } });
+        if (!r.ok) continue;
+        const d = JSON.parse(await r.text());
+        if (d && typeof d === 'object' && JSON.stringify(d).length <= 200000) {
+          extra[path] = d;
+          break;
+        }
+      } catch (e) { /* 無ければ次へ */ }
+    }
+  }
+
+  return { items: out, duties: rwDutiesFrom(raw, extra) };
 }
 
 /**
@@ -3823,9 +3998,9 @@ async function roomWatchOne(env, id, now, force) {
     await env.SYNC.put(hourKey, hour, { expirationTtl: 60 * 60 * 3 });
   }
 
-  let after;
+  let got;
   try {
-    after = await rwFetch(w.base, w.room);
+    got = await rwFetch(w.base, w.room);
   } catch (e) {
     w.lastAt = new Date(now).toISOString();
     w.lastOk = false;
@@ -3834,10 +4009,16 @@ async function roomWatchOne(env, id, now, force) {
     return { ran: true, ok: false, why: w.why };
   }
 
+  const after = got.items;
+  const duties = got.duties || {};
   const first = !Array.isArray(w.snap);
-  const found = first ? [] : rwDiff(w.snap, after);
+  const found = first ? [] : rwDiff(w.snap, after)
+    /* 勤務種別の変わりぶんも、同じ並びに混ぜる。
+       向こうを正として取り込むので、変わったことは知らせる */
+    .concat(first ? [] : rwDutyDiff(w.duties, duties));
 
   w.snap = after;
+  w.duties = duties;
   w.lastAt = new Date(now).toISOString();
   w.lastOk = true;
   w.why = '';
@@ -3852,7 +4033,7 @@ async function roomWatchOne(env, id, now, force) {
      こちらにも要る（入れないと、最初の一式はずっと入らないままになる）。
      二度入れは seen が止めるので、押し直しても増えない */
   if (w.auto !== false && (first || found.length)) {
-    try { put = await rwImport(env, id, after, now); } catch (e) { put = null; }
+    try { put = await rwImport(env, id, after, duties, now); } catch (e) { put = null; }
     if (put && put.wrote) w.importedAt = at;
   }
 
@@ -3876,8 +4057,8 @@ async function roomWatchOne(env, id, now, force) {
   };
 }
 
-/* 知らせの題。持ち主が決めた文言をそのまま使う */
-const RW_SUBJECT = '[要確認]ROOM RESARVEに更新';
+/* 知らせの題。持ち主が決めた文言 */
+const RW_SUBJECT = '[要確認]ROOM RESERVEに更新';
 
 /**
  * 変更1つを、メールに並べる3行にする。
@@ -3887,12 +4068,19 @@ const RW_SUBJECT = '[要確認]ROOM RESARVEに更新';
  * メモ（在宅の可否）が付いていない回は、3行目を出さない。
  */
 function rwMailBlock(c) {
+  if (c.duty) {
+    const ja = (k) => RW_DUTY_JA[k] || k || 'なし';
+    const label = c.what === 'duty-removed' ? '勤務を外す' : '勤務';
+    return ['・' + label + '　', c.duty.date,
+      '（' + (c.what === 'duty-added' ? ja(c.duty.now)
+        : ja(c.duty.was) + ' → ' + ja(c.duty.now)) + '）'].join('\n');
+  }
   const x = c.now || c.was || {};
   const label = c.what === 'added' ? '追加' : c.what === 'removed' ? '取消' : '変更';
   const when = c.what === 'changed' && c.was && rwWhen(c.was) !== rwWhen(x)
     ? rwWhen(c.was) + ' → ' + rwWhen(x)
     : rwWhen(x);
-  const memo = rwHomeJa(x.home) ? '在宅' + rwHomeJa(x.home) : '';
+  const memo = rwMemo(x);
   const lines = ['・' + label + '　', when];
   if (memo) lines.push('（' + memo + '）');
   return lines.join('\n');
@@ -4009,7 +4197,7 @@ function rwPlan(x) {
     date: x.date,
     start,
     end: open ? '' : rwEnd(start, x.min),
-    memo: rwHomeJa(x.home) ? '在宅' + rwHomeJa(x.home) : ''
+    memo: rwMemo(x)
   };
 }
 
@@ -4017,7 +4205,7 @@ function rwPlan(x) {
  * 見つけたぶんを、同期の中身へ書き込む。
  * @returns {Promise<object|null>} 入れた数など。中身がまだ無ければ null
  */
-async function rwImport(env, id, after, now) {
+async function rwImport(env, id, after, duties, now) {
   const raw = await env.SYNC.get('state:' + id, 'text');
   if (!raw) return null;
   let st;
@@ -4091,14 +4279,37 @@ async function rwImport(env, id, after, now) {
     removed++;
   });
 
-  if (!added && !changed && !removed) return { added: 0, changed: 0, removed: 0, wrote: false };
+  /* 勤務種別は、向こうを正として取り込む。
+     こちらで決めてある日も、向こうと食い違っていれば向こうに合わせる
+     （向こうは人と共有の予定表で、そこが決まりごとの出どころなので）。
+     泊まり勤務の日は案件のほうも休みにする——アプリの setDuty と同じ後始末 */
+  let duty = 0;
+  if (duties && typeof duties === 'object') {
+    const map = st.settings.duties || (st.settings.duties = {});
+    Object.keys(duties).forEach((date) => {
+      if (!RW_ISO.test(date)) return;
+      const next = duties[date];
+      if (!RW_DUTY_JA[next] || map[date] === next) return;
+      const wasStay = map[date] === 'stay';
+      map[date] = next;
+      if (next === 'stay' && !wasStay) rwAddStayHoliday(st, date);
+      else if (wasStay && next !== 'stay') rwDropStayHoliday(st, date);
+      duty++;
+    });
+  }
+
+  if (!added && !changed && !removed && !duty) {
+    return { added: 0, changed: 0, removed: 0, duty: 0, wrote: false };
+  }
 
   rr.seen = mark;
   rr.lastAt = new Date(now).toISOString();
   st.savedAt = new Date(now).toISOString();
 
   const payload = JSON.stringify(st);
-  if (payload.length > MAX_BYTES) return { added, changed, removed, wrote: false, why: 'too_large' };
+  if (payload.length > MAX_BYTES) {
+    return { added, changed, removed, duty, wrote: false, why: 'too_large' };
+  }
   const cur = (await env.SYNC.get('meta:' + id, 'json')) || { rev: 0 };
   await env.SYNC.put('state:' + id, payload);
   await env.SYNC.put('meta:' + id, JSON.stringify({
@@ -4108,7 +4319,28 @@ async function rwImport(env, id, after, now) {
     size: payload.length,
     by: '見張り'
   }));
-  return { added, changed, removed, wrote: true };
+  return { added, changed, removed, duty, wrote: true };
+}
+
+/* 泊まり勤務の日は、案件のほうも休みにする。
+   もともと自分で休みにしていた日は、そのまま自分のものとして扱う
+   （あとで勤務が外れたときに、勝手に休みを消さないため）。
+   アプリの store.js と同じ決まりで動かす */
+function rwAddStayHoliday(st, date) {
+  const s2 = st.settings;
+  if ((s2.holidays || []).indexOf(date) >= 0) return;
+  s2.holidays = (s2.holidays || []).concat([date]);
+  if ((s2.stayHolidays || []).indexOf(date) < 0) {
+    s2.stayHolidays = (s2.stayHolidays || []).concat([date]);
+  }
+}
+
+/* 自分で付けた休みはそのまま。泊まり勤務で付いたものだけ外す */
+function rwDropStayHoliday(st, date) {
+  const s2 = st.settings;
+  if ((s2.stayHolidays || []).indexOf(date) < 0) return;
+  s2.stayHolidays = s2.stayHolidays.filter((d) => d !== date);
+  s2.holidays = (s2.holidays || []).filter((d) => d !== date);
 }
 
 /** 毎分の Cron から。見張りを登録してある人ぶんだけ回る */

@@ -53,6 +53,11 @@ function stub(state) {
   globalThis.fetch = async (input, init) => {
     const url = String((input && input.url) || input);
     if (url.includes('/api/rooms/')) {
+      // 日付の印（勤務種別）は別の入口にあることもある。そのぶんは数えない
+      if (!url.endsWith('/events')) {
+        return { ok: true, status: 200,
+          text: async () => JSON.stringify(state.marks || {}) };
+      }
       state.hits++;
       if (state.down) return { ok: false, status: 503, text: async () => 'down' };
       return { ok: true, status: 200, text: async () => JSON.stringify({ events: state.events }) };
@@ -95,7 +100,7 @@ export default {
   async run() {
     const s = sheet('ROOM RESERVE の見張り');
     const state = {
-      hits: 0, mails: [], down: false,
+      hits: 0, mails: [], down: false, marks: {},
       events: [ev('a1', '2026-11-02', '13:00', 120), ev('a2', '2026-11-03', '09:00', 0)]
     };
     const undo = stub(state);
@@ -160,7 +165,7 @@ export default {
       s.ok('メールを1通出した', state.mails.length, 1);
       const mail = state.mails[0];
       s.ok('宛先は登録したところ', mail.to, ['watcher@example.com']);
-      s.ok('題', mail.subject, '[要確認]ROOM RESARVEに更新');
+      s.ok('題', mail.subject, '[要確認]ROOM RESERVEに更新');
       s.note('本文:\n' + mail.text);
       s.yes('決まった書き出し',
         mail.text.startsWith('ROOM RESERVE の予定表に\n変更がありました。(自動検知)\n'));
@@ -319,6 +324,95 @@ export default {
       const st3 = JSON.parse(await env5.SYNC.get('state:' + (await sha256(KEY)), 'text'));
       s.ok('予定の数も変わらない', st3.settings.events.length, n1);
 
+      /* ---- 備考 ----
+         向こうの自由入力。在宅の可否とは別に持ち、
+         カレンダーにもメールにも書く。
+         通知には出ていたのに、カレンダーとメールから落ちていた */
+      const env6 = { SYNC: memKV(), RESEND_KEY: 'k', MAIL_FROM: 'bot@example.com' };
+      // 同期の中身が無いと、カレンダーへは書き込めない（書く先が無い）
+      await env6.SYNC.put('state:' + (await sha256(KEY)), JSON.stringify({
+        savedAt: '2026-12-01T00:00:00.000Z',
+        settings: { roomReserve: { url: '', color: '#00b3d4', seen: {} }, events: [] }
+      }));
+      await env6.SYNC.put('meta:' + (await sha256(KEY)), JSON.stringify({ rev: 1 }));
+      await call(env6, '/v1/roomwatch', {
+        method: 'PUT',
+        body: { base: 'https://room-test.vercel.app', room: 'abc123',
+          email: 'watcher@example.com', enabled: true }
+      });
+      // 備考の入りかたを3通り試す（memo / note / 題に入っているぶん）
+      state.events = [ev('n1', '2027-01-10', '13:00', 60, { homeStatus: 'ok', memo: '荷物受け取り' })];
+      await call(env6, '/v1/roomwatch/run', { method: 'POST' });     // はじめの控え
+      let st6 = JSON.parse(await env6.SYNC.get('state:' + (await sha256(KEY)), 'text'));
+      s.ok('はじめの控えでも、備考が入る',
+        (st6.settings.events[0] || {}).memo || '', '在宅可能 / 荷物受け取り');
+
+      state.events = [
+        ev('n1', '2027-01-10', '13:00', 60, { homeStatus: 'ok', memo: '宅配は19時' }),
+        ev('n2', '2027-01-11', '09:00', 30, { note: '清掃が入る' }),
+        ev('n3', '2027-01-12', '20:00', 30, { title: '友人が泊まる' })
+      ];
+      const before6 = state.mails.length;
+      r = await call(env6, '/v1/roomwatch/run', { method: 'POST' });
+      s.note('拾ったもの: ' + r.body.lines.join(' ／ '));
+
+      st6 = JSON.parse(await env6.SYNC.get('state:' + (await sha256(KEY)), 'text'));
+      const memos = st6.settings.events
+        .sort((a, b) => (a.date < b.date ? -1 : 1))
+        .map((x) => x.date + ':' + x.memo);
+      s.note('カレンダーの備考: ' + JSON.stringify(memos));
+      s.ok('memo で来たぶん', memos[0], '2027-01-10:在宅可能 / 宅配は19時');
+      s.ok('note で来たぶん', memos[1], '2027-01-11:清掃が入る');
+      s.ok('題に入っているぶんも備考として読む', memos[2], '2027-01-12:友人が泊まる');
+
+      const mail6 = state.mails[state.mails.length - 1];
+      s.yes('メールにも載る', state.mails.length > before6
+        && mail6.text.includes('（清掃が入る）')
+        && mail6.text.includes('（友人が泊まる）'));
+      s.yes('備考が変わったら、そのことも書く',
+        r.body.lines.some((x) => x.indexOf('備考 荷物受け取り → 宅配は19時') >= 0));
+      s.ok('題も直った', mail6.subject, '[要確認]ROOM RESERVEに更新');
+
+      /* ---- 勤務種別は、向こうを正として取り込む ---- */
+      state.marks = { 'day-marks': { '2027-01-10': 'リモートワーク', '2027-01-11': '泊まり勤務' } };
+      // こちらで別のことを決めてある日と、何も決めていない日を用意する
+      st6.settings.duties = { '2027-01-10': 'office' };
+      await env6.SYNC.put('state:' + (await sha256(KEY)), JSON.stringify(st6));
+      state.events = state.events.concat([ev('n4', '2027-01-13', '10:00', 30)]);
+      r = await call(env6, '/v1/roomwatch/run', { method: 'POST' });
+      s.note('勤務ぶん: ' + JSON.stringify(r.body.put));
+      st6 = JSON.parse(await env6.SYNC.get('state:' + (await sha256(KEY)), 'text'));
+      s.note('入った勤務: ' + JSON.stringify(st6.settings.duties));
+      s.ok('こちらで決めてあった日も、向こうに合わせる',
+        st6.settings.duties['2027-01-10'], 'remote');
+      s.ok('決めていない日にも入る', st6.settings.duties['2027-01-11'], 'stay');
+      s.ok('何日ぶん入れたかを返す', r.body.put.duty, 2);
+      /* 泊まり勤務の日は、案件のほうも休みにする（アプリと同じ後始末） */
+      s.yes('泊まりの日は案件の休みにもなる',
+        (st6.settings.holidays || []).indexOf('2027-01-11') >= 0
+        && (st6.settings.stayHolidays || []).indexOf('2027-01-11') >= 0);
+
+      /* 変わっていなければ、もう触らない */
+      state.events = state.events.concat([ev('n5', '2027-01-14', '10:00', 30)]);
+      r = await call(env6, '/v1/roomwatch/run', { method: 'POST' });
+      s.ok('同じ勤務なら、もう入れ直さない', r.body.put.duty, 0);
+
+      /* 勤務が変わったら、知らせにも出す */
+      state.marks = { 'day-marks': { '2027-01-10': '出社', '2027-01-11': '泊まり勤務' } };
+      r = await call(env6, '/v1/roomwatch/run', { method: 'POST' });
+      s.note('勤務の変わり: ' + r.body.lines.join(' ／ '));
+      s.yes('勤務の変わりも知らせる',
+        r.body.lines.some((x) => /勤務　2027-01-10/.test(x) && /リモートワーク → 出社/.test(x)));
+      st6 = JSON.parse(await env6.SYNC.get('state:' + (await sha256(KEY)), 'text'));
+      s.ok('そのぶんも向こうに合わせる', st6.settings.duties['2027-01-10'], 'office');
+      s.yes('泊まりを外した日は、案件の休みも戻す', await (async () => {
+        state.marks = { 'day-marks': { '2027-01-11': 'リモートワーク' } };
+        await call(env6, '/v1/roomwatch/run', { method: 'POST' });
+        const st7 = JSON.parse(await env6.SYNC.get('state:' + (await sha256(KEY)), 'text'));
+        return st7.settings.duties['2027-01-11'] === 'remote'
+          && (st7.settings.holidays || []).indexOf('2027-01-11') < 0;
+      })());
+
       /* ---- Cloudflare の send_email バインドのほう ----
          Resend と違って外へ出ないので、バインドの形だけ真似て中を見る */
         const sent = [];
@@ -340,7 +434,7 @@ export default {
       s.ok('1通だけ', sent.length, 1);
       s.ok('宛先', sent[0].to, 'watcher@example.com');
       s.ok('差出人は MAIL_FROM', sent[0].from, 'bot@mydomain.test');
-      s.ok('題は決めた文言のまま', sent[0].subject, '[要確認]ROOM RESARVEに更新');
+      s.ok('題は決めた文言のまま', sent[0].subject, '[要確認]ROOM RESERVEに更新');
       s.yes('本文もそのまま', sent[0].text.includes('2026-12-01'));
 
       /* 差出人が無いと、どちらの出し口でも出せない */

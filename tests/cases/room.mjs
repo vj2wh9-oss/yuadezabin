@@ -173,6 +173,53 @@ export default {
       r = await run(page);
       s.ok('締切は入れない', r.足した, 0);
 
+      /* ---- 備考 ----
+         在宅の可否だけでなく、向こうの自由入力もメモへ入れる */
+      const D5 = await page.evaluate((t) => window.DL.util.addDays(t, 7), T);
+      const D6 = await page.evaluate((t) => window.DL.util.addDays(t, 9), T);
+      room.set([
+        { id: 'room-0101', kind: 'normal', date: D2, startTime: '13:00', durationMin: 60,
+          homeStatus: 'ok', memo: '宅配は19時' },
+        { id: 'room-0102', kind: 'normal', date: D5, startTime: '09:00', durationMin: 30,
+          note: '清掃が入る' },
+        { id: 'room-0103', kind: 'normal', date: D6, startTime: '20:00', durationMin: 30,
+          title: '友人が泊まる' }
+      ]);
+      await run(page);
+      const memos = await page.evaluate(() => window.DL.store.events()
+        .filter((e) => e.title === 'ROOM RESERVE' && e.memo)
+        .map((e) => e.memo).sort());
+      s.note('入った備考: ' + JSON.stringify(memos));
+      s.yes('在宅の可否と備考が並ぶ', memos.indexOf('在宅可能 / 宅配は19時') >= 0);
+      s.yes('note で来たぶんも入る', memos.indexOf('清掃が入る') >= 0);
+      s.yes('題に入っているぶんも備考として読む', memos.indexOf('友人が泊まる') >= 0);
+
+      /* ---- 勤務は向こうを正とする ----
+         向こうは人と共有の予定表で、勤務の出どころはあちら。
+         こちらで決めてある日も、食い違っていれば向こうに合わせる */
+      s.ok('こちらで決めてあっても、向こうに合わせる', await page.evaluate((d) => {
+        const S = window.DL.store, R = window.DL.roomreserve;
+        S.setDuty(d, 'office');
+        const r = R.applyDuties({ [d]: 'remote' });
+        return [S.duty(d), r.added.length, r.kept];
+      }, D2), ['remote', 1, 0]);
+      s.ok('同じなら触らない', await page.evaluate((d) => {
+        const S = window.DL.store, R = window.DL.roomreserve;
+        const r = R.applyDuties({ [d]: 'remote' });
+        return [S.duty(d), r.added.length, r.kept];
+      }, D2), ['remote', 0, 1]);
+      s.yes('泊まりに変われば、案件の休みにもなる', await page.evaluate((d) => {
+        const S = window.DL.store, R = window.DL.roomreserve;
+        R.applyDuties({ [d]: 'stay' });
+        return S.duty(d) === 'stay' && (S.settings.holidays || []).indexOf(d) >= 0;
+      }, D2));
+      s.yes('泊まりから変われば、その休みも戻す', await page.evaluate((d) => {
+        const S = window.DL.store, R = window.DL.roomreserve;
+        R.applyDuties({ [d]: 'office' });
+        return S.duty(d) === 'office' && (S.settings.holidays || []).indexOf(d) < 0;
+      }, D2));
+
+
       /* ---- 今日やることの1行 ----
          ROOM RESERVE のぶんは毎日いくつも並ぶので、
          「日常」の札をやめ、時間と備考を同じ行に詰めて2行に収める */
